@@ -53,17 +53,37 @@ func closeWrite(c net.Conn) {
 type Handler struct {
 	app          ports.Application
 	transport    ports.ProxyTransportPort
-	link         ports.CPLinkStatus // optional
+	link         ports.CPLinkStatus       // optional
+	stats        ports.ProxyStatsRecorder // optional; nil skips internal metrics
 	maxBodyBytes int64
 }
 
-func NewHandler(app ports.Application, t ports.ProxyTransportPort, maxBodyBytes int64, link ports.CPLinkStatus) *Handler {
+func NewHandler(app ports.Application, t ports.ProxyTransportPort, maxBodyBytes int64, link ports.CPLinkStatus, stats ports.ProxyStatsRecorder) *Handler {
 	return &Handler{
 		app:          app,
 		transport:    t,
 		link:         link,
+		stats:        stats,
 		maxBodyBytes: maxBodyBytes,
 	}
+}
+
+// recordProxy writes one finished attempt to both the OTel instruments and the
+// internal dashboard aggregator (when wired).
+func (h *Handler) recordProxy(ctx context.Context, rec metrics.ProxyRecord, balancer string) {
+	metrics.RecordProxy(ctx, rec)
+	if h.stats == nil {
+		return
+	}
+	h.stats.RecordProxyStats(domain.ProxyObservation{
+		Entrypoint: rec.Entrypoint,
+		Protocol:   rec.Protocol,
+		Result:     rec.Result,
+		Balancer:   balancer,
+		Duration:   rec.Duration,
+		BytesIn:    rec.BytesIn,
+		BytesOut:   rec.BytesOut,
+	})
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -91,12 +111,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		zap.L().Info("missing entrypoint", zap.String("ep", string(entrypointId)))
 		http.Error(w, "missing entrypoint", http.StatusInternalServerError)
-		metrics.RecordProxy(r.Context(), metrics.ProxyRecord{
+		h.recordProxy(r.Context(), metrics.ProxyRecord{
 			Entrypoint: ep,
 			Protocol:   protocol,
 			Result:     result,
 			Duration:   time.Since(start),
-		})
+		}, "")
 		return
 	}
 	ep = string(entrypointId)
@@ -111,12 +131,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			http.Error(w, "control plane unreachable", http.StatusServiceUnavailable)
-			metrics.RecordProxy(r.Context(), metrics.ProxyRecord{
+			h.recordProxy(r.Context(), metrics.ProxyRecord{
 				Entrypoint: ep,
 				Protocol:   protocol,
 				Result:     result,
 				Duration:   time.Since(start),
-			})
+			}, "")
 			return
 		}
 	}
@@ -126,12 +146,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// (chunked / unknown) is handled later via MaxBytesReader.
 	if r.Method != http.MethodConnect && h.maxBodyBytes > 0 && r.ContentLength > h.maxBodyBytes {
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-		metrics.RecordProxy(r.Context(), metrics.ProxyRecord{
+		h.recordProxy(r.Context(), metrics.ProxyRecord{
 			Entrypoint: ep,
 			Protocol:   protocol,
 			Result:     result,
 			Duration:   time.Since(start),
-		})
+		}, "")
 		return
 	}
 
@@ -139,12 +159,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result = flowErrorResult(err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
-		metrics.RecordProxy(r.Context(), metrics.ProxyRecord{
+		h.recordProxy(r.Context(), metrics.ProxyRecord{
 			Entrypoint: ep,
 			Protocol:   protocol,
 			Result:     result,
 			Duration:   time.Since(start),
-		})
+		}, balancerId)
 		return
 	}
 
@@ -165,25 +185,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	result = metrics.ResultOK
 	if r.Method == http.MethodConnect {
-		h.handleTunnel(w, r, proxy, &transferred, ep, start, &result)
+		h.handleTunnel(w, r, proxy, &transferred, ep, balancerId, start, &result)
 		return
 	}
 
-	h.handleHTTP(w, r, proxy, &transferred, ep, start, &result)
+	h.handleHTTP(w, r, proxy, &transferred, ep, balancerId, start, &result)
 }
 
-func (h *Handler) handleTunnel(w http.ResponseWriter, r *http.Request, proxy *domain.Proxy, transferred *int64, ep string, start time.Time, result *string) {
+func (h *Handler) handleTunnel(w http.ResponseWriter, r *http.Request, proxy *domain.Proxy, transferred *int64, ep, balancer string, start time.Time, result *string) {
 	*result = metrics.ResultOK
 	var bytesIn int64
 	defer func() {
-		metrics.RecordProxy(context.WithoutCancel(r.Context()), metrics.ProxyRecord{
+		h.recordProxy(context.WithoutCancel(r.Context()), metrics.ProxyRecord{
 			Entrypoint: ep,
 			Protocol:   metrics.ProtocolConnect,
 			Result:     *result,
 			Duration:   time.Since(start),
 			BytesIn:    bytesIn,
 			BytesOut:   *transferred,
-		})
+		}, balancer)
 	}()
 
 	upCtx, upSpan := tracing.Tracer().Start(r.Context(), tracing.SpanProxyUpstream)
@@ -251,7 +271,7 @@ func (h *Handler) handleTunnel(w http.ResponseWriter, r *http.Request, proxy *do
 	}
 }
 
-func (h *Handler) handleHTTP(w http.ResponseWriter, r *http.Request, proxy *domain.Proxy, transferred *int64, ep string, start time.Time, result *string) {
+func (h *Handler) handleHTTP(w http.ResponseWriter, r *http.Request, proxy *domain.Proxy, transferred *int64, ep, balancer string, start time.Time, result *string) {
 	r.RequestURI = ""
 	h.removeHopHeaders(r.Header)
 
@@ -264,14 +284,14 @@ func (h *Handler) handleHTTP(w http.ResponseWriter, r *http.Request, proxy *doma
 
 	*result = metrics.ResultOK
 	defer func() {
-		metrics.RecordProxy(context.WithoutCancel(r.Context()), metrics.ProxyRecord{
+		h.recordProxy(context.WithoutCancel(r.Context()), metrics.ProxyRecord{
 			Entrypoint: ep,
 			Protocol:   metrics.ProtocolHTTP,
 			Result:     *result,
 			Duration:   time.Since(start),
 			BytesIn:    cr.count(),
 			BytesOut:   *transferred,
-		})
+		}, balancer)
 	}()
 
 	upCtx, upSpan := tracing.Tracer().Start(r.Context(), tracing.SpanProxyUpstream)

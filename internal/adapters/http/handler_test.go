@@ -90,10 +90,57 @@ func withEntrypoint(r *http.Request, id string) *http.Request {
 	return r.WithContext(ctx)
 }
 
+type fakeStatsRecorder struct {
+	recs []domain.ProxyObservation
+}
+
+func (f *fakeStatsRecorder) RecordProxyStats(rec domain.ProxyObservation) {
+	f.recs = append(f.recs, rec)
+}
+
+func TestHandler_RecordProxyStats_SuccessAndReject(t *testing.T) {
+	t.Run("success includes balancer", func(t *testing.T) {
+		api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
+		tr := &handlerFakeTransport{}
+		stats := &fakeStatsRecorder{}
+		h := NewHandler(api, tr, 0, nil, stats)
+
+		req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+		req = withEntrypoint(req, "ep1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, stats.recs, 1)
+		assert.Equal(t, "ep1", stats.recs[0].Entrypoint)
+		assert.Equal(t, metrics.ProtocolHTTP, stats.recs[0].Protocol)
+		assert.Equal(t, metrics.ResultOK, stats.recs[0].Result)
+		assert.Equal(t, "lb1", stats.recs[0].Balancer)
+	})
+
+	t.Run("early reject has empty balancer", func(t *testing.T) {
+		api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
+		stats := &fakeStatsRecorder{}
+		h := NewHandler(api, &handlerFakeTransport{}, 100, nil, stats)
+
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/", nil)
+		req.ContentLength = 101
+		req = withEntrypoint(req, "ep1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		require.Len(t, stats.recs, 1)
+		assert.Equal(t, metrics.ResultRejected, stats.recs[0].Result)
+		assert.Empty(t, stats.recs[0].Balancer)
+		assert.Equal(t, int32(0), api.executeCalls.Load())
+	})
+}
+
 func TestHandler_RoundTripTimeout_Returns504(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{roundTripErr: timeoutError{}}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req = withEntrypoint(req, "ep1")
@@ -109,7 +156,7 @@ func TestHandler_RoundTripTimeout_Returns504(t *testing.T) {
 func TestHandler_DialRefused_Returns502(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1", Host: "127.0.0.1", Port: 1}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{dialErr: syscall.ECONNREFUSED}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	req := httptest.NewRequest(http.MethodConnect, "http://example.com:443", nil)
 	req.Host = "example.com:443"
@@ -126,7 +173,7 @@ func TestHandler_DialRefused_Returns502(t *testing.T) {
 func TestHandler_ContentLengthOverLimit_Returns413(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 100, nil)
+	h := NewHandler(api, tr, 100, nil, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/", nil)
 	req.ContentLength = 101
@@ -143,7 +190,7 @@ func TestHandler_ContentLengthOverLimit_Returns413(t *testing.T) {
 func TestHandler_BodyStreamOverLimit_Returns413(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 64, nil)
+	h := NewHandler(api, tr, 64, nil, nil)
 
 	body := bytes.Repeat([]byte("x"), 128)
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/", bytes.NewReader(body))
@@ -162,7 +209,7 @@ func TestHandler_BodyStreamOverLimit_Returns413(t *testing.T) {
 func TestHandler_UnderLimit_Forwards(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 1024, nil)
+	h := NewHandler(api, tr, 1024, nil, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/", strings.NewReader("hello"))
 	req = withEntrypoint(req, "ep1")
@@ -179,7 +226,7 @@ func TestHandler_UnderLimit_Forwards(t *testing.T) {
 func TestHandler_ZeroLimit_DisablesCap(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	body := bytes.Repeat([]byte("y"), 200)
 	req := httptest.NewRequest(http.MethodPost, "http://example.com/", bytes.NewReader(body))
@@ -196,7 +243,7 @@ func TestHandler_ZeroLimit_DisablesCap(t *testing.T) {
 func TestHandler_CONNECT_IgnoresBodyLimit(t *testing.T) {
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 10, nil)
+	h := NewHandler(api, tr, 10, nil, nil)
 
 	req := httptest.NewRequest(http.MethodConnect, "http://example.com:443", nil)
 	req.Host = "example.com:443"
@@ -347,7 +394,7 @@ func TestHandler_CONNECT_HalfCloseAndTransfer(t *testing.T) {
 
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &tunnelFakeTransport{dst: upStub}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	req := httptest.NewRequest(http.MethodConnect, "http://example.com:443", nil)
 	req.Host = "example.com:443"
@@ -417,7 +464,7 @@ func TestHandler_CONNECT_200ReachesRealHTTPClient(t *testing.T) {
 
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &tunnelFakeTransport{dst: upConn}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -445,7 +492,7 @@ func TestHandler_CONNECT_200ReachesRealHTTPClient(t *testing.T) {
 }
 
 func TestHandler_removeHopHeaders_StripsConnectionTokens(t *testing.T) {
-	h := NewHandler(&handlerFakeAPI{}, &handlerFakeTransport{}, 0, nil)
+	h := NewHandler(&handlerFakeAPI{}, &handlerFakeTransport{}, 0, nil, nil)
 	hdr := make(http.Header)
 	hdr.Set("Connection", "keep-alive, X-Foo")
 	hdr.Set("Keep-Alive", "timeout=5")
@@ -475,7 +522,7 @@ func TestHandler_FailClosedUnreachable_RejectsNewRequest(t *testing.T) {
 		Rejecting:         true,
 		RetryAfterSeconds: 45,
 	}}
-	h := NewHandler(api, tr, 0, link)
+	h := NewHandler(api, tr, 0, link, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req = withEntrypoint(req, "ep1")
@@ -514,7 +561,7 @@ func TestHandler_ExecuteFlowNotFound_RecordsRejected(t *testing.T) {
 	t.Cleanup(func() { _ = metrics.Shutdown(context.Background()) })
 
 	api := &handlerFakeAPI{executeErr: fmt.Errorf("flow: %w", domain.ErrNotFound)}
-	h := NewHandler(api, &handlerFakeTransport{}, 0, nil)
+	h := NewHandler(api, &handlerFakeTransport{}, 0, nil, nil)
 	req := withEntrypoint(httptest.NewRequest(http.MethodGet, "http://example.com/", nil), "ep1")
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -544,7 +591,7 @@ func TestHandler_HTTP_RecordsRequestBytes(t *testing.T) {
 	t.Cleanup(func() { _ = metrics.Shutdown(context.Background()) })
 
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
-	h := NewHandler(api, &handlerFakeTransport{}, 0, nil)
+	h := NewHandler(api, &handlerFakeTransport{}, 0, nil, nil)
 	req := withEntrypoint(httptest.NewRequest(http.MethodPost, "http://example.com/", strings.NewReader("hello")), "ep1")
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -581,7 +628,7 @@ func TestHandler_ActiveGauge_ReturnsToZero(t *testing.T) {
 	t.Cleanup(func() { _ = metrics.Shutdown(context.Background()) })
 
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
-	h := NewHandler(api, &handlerFakeTransport{}, 0, nil)
+	h := NewHandler(api, &handlerFakeTransport{}, 0, nil, nil)
 	req := withEntrypoint(httptest.NewRequest(http.MethodGet, "http://example.com/", nil), "ep1")
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -646,7 +693,7 @@ func TestHandler_CONNECT_RecordsMetrics(t *testing.T) {
 
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &tunnelFakeTransport{dst: upConn}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	req := httptest.NewRequest(http.MethodConnect, "http://example.com:443", nil)
 	req.Host = "example.com:443"
@@ -719,7 +766,7 @@ func TestHandler_FailOpenUnreachable_AllowsTraffic(t *testing.T) {
 		Strategy:  ports.CPDisconnectFailOpen,
 		Rejecting: false,
 	}}
-	h := NewHandler(api, tr, 0, link)
+	h := NewHandler(api, tr, 0, link, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req = withEntrypoint(req, "ep1")
@@ -740,7 +787,7 @@ func TestHandler_EmitsProxySpans(t *testing.T) {
 
 	api := &handlerFakeAPI{proxy: &domain.Proxy{Id: "p1"}, balancerID: "lb1"}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req = withEntrypoint(req, "ep1")
@@ -784,7 +831,7 @@ func TestHandler_RejectPath_EmitsParentSpanOnly(t *testing.T) {
 
 	api := &handlerFakeAPI{executeErr: domain.ErrNotFound}
 	tr := &handlerFakeTransport{}
-	h := NewHandler(api, tr, 0, nil)
+	h := NewHandler(api, tr, 0, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req = withEntrypoint(req, "ep1")

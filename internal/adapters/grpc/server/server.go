@@ -31,6 +31,7 @@ func New(
 	authManager ports.AuthManager,
 	authenticator ports.TokenAuthenticator,
 	agents ports.AgentManager,
+	ingester ports.MetricsIngester,
 	events ports.EventSubscriberPort,
 	shutdown context.Context,
 	agentCfg AgentServerConfig,
@@ -58,6 +59,9 @@ func New(
 		agentCfg.AgentTokenTTL,
 		agentCfg.RegistrationTokenTTL,
 	))
+	if ingester != nil {
+		RegisterMetrics(s, NewMetricsServer(ingester))
+	}
 	if events != nil {
 		RegisterChange(s, NewChangeServer(events, shutdown))
 	}
@@ -81,4 +85,8 @@ func RegisterAuth(s grpc.ServiceRegistrar, srv *AuthServer) {
 
 func RegisterAgent(s grpc.ServiceRegistrar, srv *AgentServer) {
 	controlplanev1.RegisterAgentServiceServer(s, srv)
+}
+
+func RegisterMetrics(s grpc.ServiceRegistrar, srv *MetricsServer) {
+	controlplanev1.RegisterMetricsServiceServer(s, srv)
 }

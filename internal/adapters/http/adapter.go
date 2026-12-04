@@ -25,7 +25,8 @@ const serverShutdownTimeout = 10 * time.Second
 type Adapter struct {
 	api          ports.Application
 	transport    ports.ProxyTransportPort
-	link         ports.CPLinkStatus // optional; nil disables fail_closed gate
+	link         ports.CPLinkStatus       // optional; nil disables fail_closed gate
+	stats        ports.ProxyStatsRecorder // optional; nil skips internal metrics
 	maxBodyBytes int64
 	servers      map[string]*http.Server
 	mu           sync.Mutex
@@ -76,7 +77,7 @@ func (a *Adapter) ReconcileListeners(ctx context.Context) error {
 		if _, ok := a.servers[id]; ok {
 			continue
 		}
-		srv := newServer(a.api, ep, a.transport, a.link, a.maxBodyBytes)
+		srv := newServer(a.api, ep, a.transport, a.link, a.stats, a.maxBodyBytes)
 		a.servers[id] = srv
 		toStart = append(toStart, srv)
 	}
@@ -105,7 +106,7 @@ func (a *Adapter) ReconcileListeners(ctx context.Context) error {
 	return nil
 }
 
-func NewHttpAdapter(ctx context.Context, api ports.Application, transport ports.ProxyTransportPort, maxBodyBytes int64, link ports.CPLinkStatus) (*Adapter, error) {
+func NewHttpAdapter(ctx context.Context, api ports.Application, transport ports.ProxyTransportPort, maxBodyBytes int64, link ports.CPLinkStatus, stats ports.ProxyStatsRecorder) (*Adapter, error) {
 	entrypoints, err := api.EntryPoints(ctx)
 	if err != nil {
 		return nil, err
@@ -114,7 +115,7 @@ func NewHttpAdapter(ctx context.Context, api ports.Application, transport ports.
 	servers := make(map[string]*http.Server)
 
 	for _, ep := range entrypoints {
-		servers[ep.Id] = newServer(api, ep, transport, link, maxBodyBytes)
+		servers[ep.Id] = newServer(api, ep, transport, link, stats, maxBodyBytes)
 	}
 
 	return &Adapter{
@@ -122,12 +123,13 @@ func NewHttpAdapter(ctx context.Context, api ports.Application, transport ports.
 		servers:      servers,
 		transport:    transport,
 		link:         link,
+		stats:        stats,
 		maxBodyBytes: maxBodyBytes,
 	}, nil
 }
 
-func newServer(api ports.Application, ep *domain.Entrypoint, transport ports.ProxyTransportPort, link ports.CPLinkStatus, maxBodyBytes int64) *http.Server {
-	handler := NewHandler(api, transport, maxBodyBytes, link)
+func newServer(api ports.Application, ep *domain.Entrypoint, transport ports.ProxyTransportPort, link ports.CPLinkStatus, stats ports.ProxyStatsRecorder, maxBodyBytes int64) *http.Server {
+	handler := NewHandler(api, transport, maxBodyBytes, link, stats)
 
 	mw := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), entrypointContextKey, contextKey(ep.Id))
