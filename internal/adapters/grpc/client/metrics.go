@@ -29,9 +29,7 @@ func windowToProto(w domain.MetricWindow) *controlplanev1.MetricWindow {
 		SumSeconds:   w.Duration.Sum,
 		Count:        w.Duration.Count,
 	}
-	for i, count := range w.Duration.Counts {
-		h.BucketCounts[i] = count
-	}
+	copy(h.BucketCounts, w.Duration.Counts[:])
 	return &controlplanev1.MetricWindow{
 		Start:      timestamppb.New(w.Start),
 		Entrypoint: w.Entrypoint,
