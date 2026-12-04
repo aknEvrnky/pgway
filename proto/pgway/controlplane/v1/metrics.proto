@@ -1,0 +1,41 @@
+syntax = "proto3";
+package pgway.controlplane.v1;
+option go_package = "github.com/aknEvrnky/pgway/gen/pgway/controlplane/v1;controlplanev1";
+
+import "google/protobuf/timestamp.proto";
+
+// Histogram is a fixed-boundary latency histogram. bucket_counts must carry
+// exactly 16 entries (15 boundaries shared with the OTel instruments plus
+// one overflow bucket).
+message Histogram {
+  repeated uint64 bucket_counts = 1;
+  double sum_seconds = 2;
+  uint64 count = 3;
+}
+
+// MetricWindow is one completed aggregation window reported by an agent.
+message MetricWindow {
+  google.protobuf.Timestamp start = 1;
+  string entrypoint = 2;
+  string protocol = 3;
+  string result = 4;
+  string balancer = 5;
+  uint64 requests = 6;
+  uint64 bytes_in = 7;
+  uint64 bytes_out = 8;
+  Histogram duration = 9;
+}
+
+message ReportMetricsRequest {
+  repeated MetricWindow windows = 1;
+}
+
+message ReportMetricsResponse {
+  int32 accepted = 1;
+}
+
+service MetricsService {
+  // ReportMetrics ships completed metric windows. Delivery is at-least-once;
+  // the control plane deduplicates on (agent, window start, series).
+  rpc ReportMetrics(ReportMetricsRequest) returns (ReportMetricsResponse);
+}

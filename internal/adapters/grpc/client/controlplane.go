@@ -22,6 +22,7 @@ type Client struct {
 	auth       controlplanev1.AuthServiceClient
 	agent      controlplanev1.AgentServiceClient
 	change     controlplanev1.ChangeServiceClient
+	metrics    controlplanev1.MetricsServiceClient
 
 	conn  *grpc.ClientConn
 	token atomic.Value // string
@@ -58,6 +59,7 @@ func NewClient(addr, token string, ka KeepaliveConfig) (*Client, error) {
 	c.auth = controlplanev1.NewAuthServiceClient(conn)
 	c.agent = controlplanev1.NewAgentServiceClient(conn)
 	c.change = controlplanev1.NewChangeServiceClient(conn)
+	c.metrics = controlplanev1.NewMetricsServiceClient(conn)
 	c.conn = conn
 	return c, nil
 }
