@@ -8,14 +8,11 @@
     <OrganismsMetricCardsGrid />
 
     <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <OrganismsComingSoonPanel
-        class="lg:col-span-2"
-        title="Throughput Trends"
-        subtitle="Historical request volume"
-      />
+      <OrganismsThroughputChart class="lg:col-span-2" />
       <OrganismsComingSoonPanel
         title="Proxy Health"
         subtitle="Pool distribution"
+        description="Health checks are not shipped yet; pool/proxy status will land here when they do."
       />
     </section>
 

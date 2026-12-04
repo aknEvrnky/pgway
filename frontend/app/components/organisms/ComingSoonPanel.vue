@@ -2,6 +2,7 @@
 defineProps<{
   title: string
   subtitle?: string
+  description?: string
 }>()
 </script>
 
@@ -17,7 +18,7 @@ defineProps<{
       <div>
         <p class="text-sm font-semibold text-on-surface-variant">Coming soon</p>
         <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">
-          Live metrics will appear here once telemetry aggregations ship.
+          {{ description || 'This panel is not wired yet.' }}
         </p>
       </div>
     </div>

@@ -312,6 +312,31 @@ export interface AgentListResponse {
   total_count: number
 }
 
+/** Dashboard metrics lookback; API expects lowercase (1h|6h|24h). */
+export type MetricsRange = '1h' | '6h' | '24h'
+
+export type MetricsSeriesMetric = 'requests' | 'bytes' | 'latency_p95'
+
+export interface MetricsSummary {
+  range_seconds: number
+  total_requests: number
+  req_per_sec: number
+  bytes_in: number
+  bytes_out: number
+}
+
+export interface MetricsPoint {
+  t: string
+  value: number
+}
+
+export interface MetricsSeries {
+  metric: MetricsSeriesMetric | string
+  step_seconds: number
+  unit: string
+  points: MetricsPoint[]
+}
+
 export type FlowGraphKind = 'entrypoint' | 'flow' | 'router' | 'balancer' | 'pool' | 'proxy'
 
 export interface MetricCardData {

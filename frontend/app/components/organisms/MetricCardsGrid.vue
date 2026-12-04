@@ -1,37 +1,59 @@
 <script setup lang="ts">
 import type { MetricCardData } from '~/types'
 
-const { activeCount, totalCount, loading } = useAgents()
+const { summary, loading: metricsLoading, error: metricsError, refresh: refreshMetrics } = useMetrics()
+const { activeCount, totalCount, loading: agentsLoading, refresh: refreshAgents } = useAgents()
 
-const metrics = computed<MetricCardData[]>(() => [
-  {
-    label: 'Total Requests',
-    value: '—',
-    icon: 'analytics',
-    subtitle: 'Coming soon',
-  },
-  {
-    label: 'Requests / Sec',
-    value: '—',
-    icon: 'speed',
-    subtitle: 'Coming soon',
-  },
-  {
-    label: 'Active Proxies',
-    value: '—',
-    icon: 'hub',
-    subtitle: 'Coming soon',
-  },
-  {
-    label: 'Active Agents',
-    value: loading.value && totalCount.value === 0 ? '…' : String(activeCount.value),
-    icon: 'dns',
-    badge: totalCount.value > 0
-      ? { text: `${totalCount.value} TOTAL`, variant: 'primary' as const }
-      : { text: 'NONE', variant: 'warning' as const },
-    subtitle: 'From agent registry',
-  },
-])
+onMounted(() => {
+  refreshMetrics().catch(() => {})
+  refreshAgents().catch(() => {})
+})
+
+const transferBytes = computed(() => {
+  const s = summary.value
+  if (!s) return null
+  return (s.bytes_in || 0) + (s.bytes_out || 0)
+})
+
+const metrics = computed<MetricCardData[]>(() => {
+  const loading = metricsLoading.value && !summary.value
+  const hours = summary.value ? Math.max(1, Math.round(summary.value.range_seconds / 3600)) : null
+  const rangeLabel = hours != null ? `Last ${hours}h` : '—'
+
+  return [
+    {
+      label: 'Total Requests',
+      value: loading ? '…' : formatCompactCount(summary.value?.total_requests),
+      icon: 'analytics',
+      subtitle: metricsError.value ? metricsError.value : rangeLabel,
+    },
+    {
+      label: 'Requests / Sec',
+      value: loading ? '…' : formatReqPerSec(summary.value?.req_per_sec),
+      icon: 'speed',
+      subtitle: metricsError.value ? 'Unavailable' : 'Average over range',
+    },
+    {
+      label: 'Transfer',
+      value: loading ? '…' : formatBytes(transferBytes.value ?? undefined),
+      icon: 'hub',
+      subtitle: metricsError.value
+        ? 'Unavailable'
+        : summary.value
+          ? `${formatBytes(summary.value.bytes_in)} in · ${formatBytes(summary.value.bytes_out)} out`
+          : 'Bytes over range',
+    },
+    {
+      label: 'Active Agents',
+      value: agentsLoading.value && totalCount.value === 0 ? '…' : String(activeCount.value),
+      icon: 'dns',
+      badge: totalCount.value > 0
+        ? { text: `${totalCount.value} TOTAL`, variant: 'primary' as const }
+        : { text: 'NONE', variant: 'warning' as const },
+      subtitle: 'From agent registry',
+    },
+  ]
+})
 </script>
 
 <template>
@@ -50,15 +72,8 @@ const metrics = computed<MetricCardData[]>(() => [
         </span>
         <span v-else-if="m.icon === 'hub'" class="text-primary bg-primary/10 p-2 rounded-lg inline-flex">
           <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="12" cy="12" r="3" />
-            <circle cx="4" cy="6" r="2" />
-            <circle cx="20" cy="6" r="2" />
-            <circle cx="4" cy="18" r="2" />
-            <circle cx="20" cy="18" r="2" />
-            <line x1="9.5" y1="10" x2="5.5" y2="7.5" />
-            <line x1="14.5" y1="10" x2="18.5" y2="7.5" />
-            <line x1="9.5" y1="14" x2="5.5" y2="16.5" />
-            <line x1="14.5" y1="14" x2="18.5" y2="16.5" />
+            <path d="M4 14h6v6H4zM14 4h6v6h-6zM14 14h6v6h-6zM4 4h6v6H4z" stroke-linejoin="round" />
+            <path d="M10 7h4M7 10v4M17 10v4M10 17h4" stroke-linecap="round" />
           </svg>
         </span>
         <span v-else class="text-primary bg-primary/10 p-2 rounded-lg inline-flex">
