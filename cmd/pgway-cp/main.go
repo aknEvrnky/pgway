@@ -17,6 +17,7 @@ import (
 	agentapp "github.com/aknEvrnky/pgway/internal/application/controlplane/agent"
 	"github.com/aknEvrnky/pgway/internal/application/controlplane/api"
 	"github.com/aknEvrnky/pgway/internal/application/controlplane/auth"
+	cpmetrics "github.com/aknEvrnky/pgway/internal/application/controlplane/metrics"
 
 	badgerrepo "github.com/aknEvrnky/pgway/internal/adapters/repository/badger"
 	"github.com/aknEvrnky/pgway/internal/platform/config"
@@ -130,12 +131,15 @@ func main() {
 
 	go badgerrepo.RunValueLogGC(sigCtx, db, cfg.Badger.GCInterval, zap.L())
 
+	metricsStore := cpmetrics.NewStore()
+	go metricsStore.Run(sigCtx)
+
 	gate := probes.NewReadyGate(probes.ReadyGateConfig{
 		Storage:     badgerrepo.NewStoragePinger(db),
 		RequireGRPC: true,
 	})
 
-	grpcServer := grpcserver.New(cpService, cpService, authService, authService, authenticator, agentService, pubsub, sigCtx, grpcserver.AgentServerConfig{
+	grpcServer := grpcserver.New(cpService, cpService, authService, authService, authenticator, agentService, metricsStore, pubsub, sigCtx, grpcserver.AgentServerConfig{
 		HeartbeatThreshold:   cfg.Agent.HeartbeatThreshold,
 		AgentTokenTTL:        cfg.Auth.AgentTokenTTL,
 		RegistrationTokenTTL: cfg.Auth.RegistrationTokenTTL,
@@ -155,7 +159,7 @@ func main() {
 
 	var dashAdapter *dashboard.Adapter
 	if cfg.Dashboard.Enabled {
-		dashAdapter = dashboard.NewAdapter(cpService, authenticator, authService, authService, agentService, cfg.Dashboard, cfg.Agent.HeartbeatThreshold)
+		dashAdapter = dashboard.NewAdapter(cpService, authenticator, authService, authService, agentService, metricsStore, cfg.Dashboard, cfg.Agent.HeartbeatThreshold)
 	}
 
 	var probeAdapter *probes.Adapter

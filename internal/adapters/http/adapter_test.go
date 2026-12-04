@@ -101,7 +101,7 @@ func deletedEvent(id string) ports.ChangeEvent {
 
 func TestAdapter_HandleEvent_SavedStartsNewServer(t *testing.T) {
 	api := &fakeAPI{}
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -123,7 +123,7 @@ func TestAdapter_HandleEvent_SavedRestartsExistingServer(t *testing.T) {
 	api := &fakeAPI{}
 	api.setEntrypoints(ep)
 
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -146,7 +146,7 @@ func TestAdapter_HandleEvent_DeletedStopsServer(t *testing.T) {
 	api := &fakeAPI{}
 	api.setEntrypoints(ep)
 
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -177,7 +177,7 @@ func TestAdapter_HandleEvent_DeletedStopsServer(t *testing.T) {
 
 func TestAdapter_HandleEvent_IgnoresOtherResourceTypes(t *testing.T) {
 	api := &fakeAPI{}
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	e := ports.ChangeEvent{ID: "p-1", ResourceType: ports.ResourceTypeProxy, ChangeKind: ports.ChangeKindSaved}
@@ -190,7 +190,7 @@ func TestAdapter_HandleEvent_IgnoresOtherResourceTypes(t *testing.T) {
 
 func TestAdapter_HandleEvent_SavedUnknownEntrypointIsNoOp(t *testing.T) {
 	api := &fakeAPI{}
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	// Full reconcile: a Saved hint for an ID absent from cache does not error.
@@ -206,7 +206,7 @@ func TestAdapter_HandleEvent_TitleOnlyUpdateKeepsListener(t *testing.T) {
 	api := &fakeAPI{}
 	api.setEntrypoints(ep)
 
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -239,7 +239,7 @@ func TestAdapter_Run_ReturnsOnContextCancel(t *testing.T) {
 	api := &fakeAPI{}
 	api.setEntrypoints(ep)
 
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -266,7 +266,7 @@ func TestAdapter_Shutdown_StopsAllServers(t *testing.T) {
 	api := &fakeAPI{}
 	api.setEntrypoints(ep1, ep2)
 
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -294,7 +294,7 @@ func TestAdapter_ReconcileListeners_AddRemoveAddrChange(t *testing.T) {
 	epRemove := testEntrypoint("ep-remove", portRemove)
 	api.setEntrypoints(epKeep, epRemove)
 
-	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil)
+	adapter, err := NewHttpAdapter(context.Background(), api, nil, 10<<20, nil, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())

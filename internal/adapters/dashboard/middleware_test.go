@@ -504,7 +504,7 @@ func testAdapter(t *testing.T, cfg config.DashboardConfig, auth *fakeAuth, authM
 	if len(usersOpt) > 0 {
 		users = usersOpt[0]
 	}
-	a := dashboard.NewAdapter(cp, auth, authMgr, users, nil, cfg, 30*time.Second)
+	a := dashboard.NewAdapter(cp, auth, authMgr, users, nil, nil, cfg, 30*time.Second)
 	return a.Handler()
 }
 
@@ -519,7 +519,7 @@ func testAdapterWithAgents(t *testing.T, cfg config.DashboardConfig, auth *fakeA
 	if threshold <= 0 {
 		threshold = 30 * time.Second
 	}
-	a := dashboard.NewAdapter(&fakeCP{}, auth, nil, nil, agents, cfg, threshold)
+	a := dashboard.NewAdapter(&fakeCP{}, auth, nil, nil, agents, nil, cfg, threshold)
 	return a.Handler()
 }
 

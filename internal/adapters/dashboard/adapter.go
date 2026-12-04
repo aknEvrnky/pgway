@@ -18,6 +18,7 @@ type Adapter struct {
 	authManager        ports.AuthManager
 	users              ports.UserManager
 	agents             ports.AgentManager
+	metrics            ports.MetricsQuery // optional; nil serves 503 on /api/v1/metrics
 	heartbeatThreshold time.Duration
 	cfg                config.DashboardConfig
 	server             *http.Server
@@ -31,6 +32,7 @@ func NewAdapter(
 	authManager ports.AuthManager,
 	users ports.UserManager,
 	agents ports.AgentManager,
+	metrics ports.MetricsQuery,
 	cfg config.DashboardConfig,
 	heartbeatThreshold time.Duration,
 ) *Adapter {
@@ -40,6 +42,7 @@ func NewAdapter(
 		authManager:        authManager,
 		users:              users,
 		agents:             agents,
+		metrics:            metrics,
 		heartbeatThreshold: heartbeatThreshold,
 		cfg:                cfg,
 	}

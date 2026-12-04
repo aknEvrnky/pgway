@@ -19,6 +19,7 @@ import (
 	"github.com/aknEvrnky/pgway/internal/application/dataplane/agenthost"
 	"github.com/aknEvrnky/pgway/internal/application/dataplane/api"
 	"github.com/aknEvrnky/pgway/internal/application/dataplane/consumer"
+	dpmetrics "github.com/aknEvrnky/pgway/internal/application/dataplane/metrics"
 	"github.com/aknEvrnky/pgway/internal/platform/config"
 	"github.com/aknEvrnky/pgway/internal/platform/logger"
 	"github.com/aknEvrnky/pgway/internal/platform/metrics"
@@ -187,7 +188,8 @@ func main() {
 		DNSCacheEnabled:     cfg.Proxy.DNSCache.Enabled,
 		DNSCacheTTL:         cfg.Proxy.DNSCache.TTL,
 	})
-	httpAdapter, err := http.NewHttpAdapter(ctx, app, proxyTransport, int64(cfg.Proxy.MaxRequestBodyBytes), link)
+	agg := dpmetrics.NewAggregator()
+	httpAdapter, err := http.NewHttpAdapter(ctx, app, proxyTransport, int64(cfg.Proxy.MaxRequestBodyBytes), link, agg)
 	if err != nil {
 		zap.L().Fatal("init http adapter", zap.Error(err))
 	}
@@ -204,6 +206,7 @@ func main() {
 	hbErr := make(chan error, 1)
 	watchErr := make(chan error, 1)
 	consumeErr := make(chan error, 1)
+	metricsErr := make(chan error, 1)
 
 	go func() {
 		zap.L().Info("gateway started")
@@ -214,6 +217,10 @@ func main() {
 		hbErr <- agenthost.RunHeartbeat(sigCtx, zap.L(), cpClient, cfg.Agent.HeartbeatInterval, agenthost.HeartbeatOptions{
 			OnSuccess: link.TouchHeartbeat,
 		})
+	}()
+
+	go func() {
+		metricsErr <- dpmetrics.RunReporter(sigCtx, zap.L(), cpClient, agg, dpmetrics.DefaultReportInterval)
 	}()
 
 	go func() {
@@ -237,6 +244,11 @@ func main() {
 	case err := <-hbErr:
 		if err != nil && sigCtx.Err() == nil {
 			zap.L().Error("heartbeat stopped", zap.Error(err))
+			stop()
+		}
+	case err := <-metricsErr:
+		if err != nil && sigCtx.Err() == nil {
+			zap.L().Error("metrics reporter stopped", zap.Error(err))
 			stop()
 		}
 	case err := <-watchErr:

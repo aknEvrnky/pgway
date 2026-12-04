@@ -20,9 +20,11 @@ import (
 	agentapp "github.com/aknEvrnky/pgway/internal/application/controlplane/agent"
 	cpapi "github.com/aknEvrnky/pgway/internal/application/controlplane/api"
 	"github.com/aknEvrnky/pgway/internal/application/controlplane/auth"
+	cpmetrics "github.com/aknEvrnky/pgway/internal/application/controlplane/metrics"
 	"github.com/aknEvrnky/pgway/internal/application/dataplane/agenthost"
 	"github.com/aknEvrnky/pgway/internal/application/dataplane/api"
 	"github.com/aknEvrnky/pgway/internal/application/dataplane/consumer"
+	dpmetrics "github.com/aknEvrnky/pgway/internal/application/dataplane/metrics"
 	"github.com/aknEvrnky/pgway/internal/platform/config"
 	"github.com/aknEvrnky/pgway/internal/platform/logger"
 	"github.com/aknEvrnky/pgway/internal/platform/metrics"
@@ -132,8 +134,21 @@ func main() {
 
 	go badgerrepo.RunValueLogGC(sigCtx, db, cfg.Badger.GCInterval, zap.L())
 
+	// Internal dashboard metrics: CP store + in-process reporter instead of
+	// a gRPC loopback (DP half runs in this process).
+	metricsStore := cpmetrics.NewStore()
+	go metricsStore.Run(sigCtx)
+	agg := dpmetrics.NewAggregator()
+	localReporter := dpmetrics.LocalReporter{Ingester: metricsStore, AgentID: dpmetrics.InProcessAgentID}
+
+	go func() {
+		if err := dpmetrics.RunReporter(sigCtx, zap.L(), localReporter, agg, dpmetrics.DefaultReportInterval); err != nil && sigCtx.Err() == nil {
+			zap.L().Error("metrics reporter stopped", zap.Error(err))
+		}
+	}()
+
 	// gRPC server — cli's command bus, auth enforced
-	grpcServer := server.New(cpService, cpService, authService, authService, authenticator, agentService, pubSub, sigCtx, server.AgentServerConfig{
+	grpcServer := server.New(cpService, cpService, authService, authService, authenticator, agentService, metricsStore, pubSub, sigCtx, server.AgentServerConfig{
 		HeartbeatThreshold:   cfg.Agent.HeartbeatThreshold,
 		AgentTokenTTL:        cfg.Auth.AgentTokenTTL,
 		RegistrationTokenTTL: cfg.Auth.RegistrationTokenTTL,
@@ -171,7 +186,7 @@ func main() {
 		DNSCacheEnabled:     cfg.Proxy.DNSCache.Enabled,
 		DNSCacheTTL:         cfg.Proxy.DNSCache.TTL,
 	})
-	httpAdapter, err := http.NewHttpAdapter(ctx, app, proxyTransport, int64(cfg.Proxy.MaxRequestBodyBytes), nil)
+	httpAdapter, err := http.NewHttpAdapter(ctx, app, proxyTransport, int64(cfg.Proxy.MaxRequestBodyBytes), nil, agg)
 	if err != nil {
 		zap.L().Fatal("init http adapter", zap.Error(err))
 	}
@@ -179,7 +194,7 @@ func main() {
 	// Dashboard (JSON API + optional embedded UI)
 	var dashAdapter *dashboard.Adapter
 	if cfg.Dashboard.Enabled {
-		dashAdapter = dashboard.NewAdapter(cpService, authenticator, authService, authService, agentService, cfg.Dashboard, cfg.Agent.HeartbeatThreshold)
+		dashAdapter = dashboard.NewAdapter(cpService, authenticator, authService, authService, agentService, metricsStore, cfg.Dashboard, cfg.Agent.HeartbeatThreshold)
 	}
 
 	var probeAdapter *probes.Adapter

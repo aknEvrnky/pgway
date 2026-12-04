@@ -11,6 +11,9 @@ func (a *Adapter) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/agents", a.listAgents)
 
+	mux.HandleFunc("GET /api/v1/metrics/summary", a.metricsSummary)
+	mux.HandleFunc("GET /api/v1/metrics/series", a.metricsSeries)
+
 	mux.HandleFunc("GET /api/v1/users", a.listUsers)
 	mux.HandleFunc("POST /api/v1/users", a.createUser)
 	mux.HandleFunc("DELETE /api/v1/users/{username}", a.deleteUser)
